@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import Optional
 
@@ -154,6 +155,9 @@ def solve_breakeven_rate(
     The multiple falls monotonically in the rate, so bisection applies.
     """
 
+    if metric not in ("median", "winrate"):
+        raise ValueError("metric must be 'median' or 'winrate'")
+
     def value_at(rate: float) -> float:
         ms = relative_multiples(
             inputs,
@@ -167,6 +171,8 @@ def solve_breakeven_rate(
     target = 1.0 if metric == "median" else 0.5
     f_lo = value_at(lo) - target
     f_hi = value_at(hi) - target
+    if math.isnan(f_lo) or math.isnan(f_hi):
+        return float("nan")  # no valid window in the sample: nothing to solve
     if f_lo * f_hi > 0:
         # No sign change: return the nearer endpoint; the caller checks the bracket.
         return lo if abs(f_lo) < abs(f_hi) else hi

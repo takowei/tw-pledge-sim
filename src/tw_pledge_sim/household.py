@@ -24,6 +24,7 @@ from .rolling import median, nearest_trading_day_idx
 # Rolling starts of the overlay matrix begin here so that different loan targets are
 # compared on the same set of onset months.
 OVERLAY_START_MONTH = "2008-01"
+MAX_BISECT_ITER = 100
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,10 @@ class HouseholdProfile:
 
 def mortgage_monthly_payment(principal: float, annual_rate: float, years: int) -> float:
     """Level-payment (annuity) monthly mortgage instalment."""
+    if principal == 0.0:
+        return 0.0
+    if years <= 0:
+        raise ValueError("mortgage_years must be positive when there is a principal")
     r = annual_rate / 12.0
     n = years * 12
     if r == 0.0:
@@ -79,10 +84,10 @@ def _days_in_month(month_key: str) -> int:
 
 
 def _asof_price(sorted_dates: list[str], series: dict[str, float], d: str) -> float:
-    """series 在 d（含）之前最近一個交易日的收盤價。"""
+    """series 在 d（含）之前最近一個交易日的收盤價；d 早於首個報價則拋 ValueError。"""
     j = bisect.bisect_right(sorted_dates, d) - 1
     if j < 0:
-        j = 0
+        raise ValueError(f"no quote on or before {d} (series starts later)")
     return series[sorted_dates[j]]
 
 
@@ -105,6 +110,7 @@ def _hh_dispose(
         sell = min(collateral_shares, (L / px) if px > 0 else collateral_shares)
         proceeds = sell * px
         collateral_shares -= sell
+    loan_sale_cash += max(0.0, proceeds - L)  # 賣得價金超過 L 的部分返還現金
     L = max(0.0, L - proceeds)
     if loan_shares > 0.0 and py > 0.0:
         if mode == "all":
@@ -177,6 +183,8 @@ def run_household_overlay(
     loan_dates, loan_prices, loan_ex_dates = loan.dates, loan.prices, loan.ex_dates
     annual_rate = broker.annual_rate
     liquidation_mode = broker.liquidation_mode
+    if liquidation_mode not in ("all", "partial"):
+        raise ValueError("liquidation_mode must be 'all' or 'partial'")
     portfolio_principal = profile.portfolio_principal
     collat_ex_value = split_adjust_ex_values(collat.ex_values, collat.split_events)
     loan_ex_value = split_adjust_ex_values(loan.ex_values, loan.split_events)
@@ -187,6 +195,8 @@ def run_household_overlay(
     )
     px0 = collat_prices[onset_date]
     py0 = _asof_price(loan_dates, loan_prices, onset_date)
+    if px0 <= 0.0 or py0 <= 0.0:
+        raise ValueError("onset close prices must be positive")
 
     collateral_shares = portfolio_principal / px0
     L = pledge_rate * portfolio_principal
@@ -222,19 +232,21 @@ def run_household_overlay(
         md = collat_dates[mi]
         px = collat_prices[md]
         py = _asof_price(loan_dates, loan_prices, md)
+        if px <= 0.0 or py <= 0.0:
+            raise ValueError(f"non-positive close price on {md}")
         buffer_before = buffer
 
         # --- 本月配息（用月初持股數，除息事件落在本月即入帳）---
         div_cash_month = 0.0
         for exd in collat_ex_dates:
-            if exd[:7] == month_key:
+            if exd[:7] == month_key and onset_date < exd <= end_date:
                 gross = collateral_shares * collat_ex_value.get(exd, 0.0)
                 div_gross_total += gross
                 net = net_dividend_cash(gross, dividend_income_tax_rate)
                 div_net_total += net
                 div_cash_month += net
         for exd in loan_ex_dates:
-            if exd[:7] == month_key:
+            if exd[:7] == month_key and onset_date < exd <= end_date:
                 gross = loan_shares * loan_ex_value.get(exd, 0.0)
                 div_gross_total += gross
                 net = net_dividend_cash(gross, dividend_income_tax_rate)
@@ -248,10 +260,10 @@ def run_household_overlay(
             buffer += avail  # 薪資結餘不夠付 DCA，先扣 buffer
             avail = 0.0
             if buffer < 0.0:
-                deficit = -buffer
-                collateral_shares -= deficit / px
-                units_sold_value += deficit
-                buffer = 0.0
+                sold = min(-buffer, collateral_shares * px)  # 最多賣光持股
+                collateral_shares -= sold / px
+                units_sold_value += sold
+                buffer += sold  # 賣光仍不足的部分留作負現金（赤字）
 
         # --- 質押利息（本月）：薪資結餘 → buffer → 配息 → 賣抵押品單位 ---
         interest_m = (
@@ -270,16 +282,18 @@ def run_household_overlay(
         rem -= pay_salary
         if rem > 1e-9:
             salary_covers_all = False
-        pay_buffer = min(rem, buffer)
+        pay_buffer = min(rem, max(0.0, buffer))
         buffer -= pay_buffer
         rem -= pay_buffer
         pay_div = min(rem, div_cash_month)
         div_cash_month -= pay_div
         div_diverted += pay_div
         rem -= pay_div
-        if rem > 1e-9:  # 仍不足：賣抵押品單位付息
-            collateral_shares -= rem / px
-            units_sold_value += rem
+        if rem > 1e-9:  # 仍不足：賣抵押品單位付息，賣光仍不足則記為現金赤字
+            sold = min(rem, collateral_shares * px)
+            collateral_shares -= sold / px
+            units_sold_value += sold
+            buffer -= rem - sold
             rem = 0.0
 
         # --- 月結餘進 buffer（薪資剩餘 + 未被利息吃掉的配息）---
@@ -296,8 +310,7 @@ def run_household_overlay(
         for exd in collat_ex_dates:
             exd_d = date.fromisoformat(exd)
             if 0 <= (exd_d - md_d).days <= 8:
-                haircut_ps = collat_ex_value.get(exd, 0.0)
-                break
+                haircut_ps += collat_ex_value.get(exd, 0.0)
         collat_mv = collateral_shares * (px - haircut_ps) + posted_cash
         maint_ratio = collat_mv / L if L > 0 else float("inf")
 
@@ -307,7 +320,8 @@ def run_household_overlay(
         if not forced_disposal and L > 0 and maint_ratio < MARGIN_CALL_RATIO:
             n_margin_calls += 1
             need = CURE_TARGET_RATIO * L - collat_mv
-            post = min(max(0.0, need), buffer)
+            # auto_cure=False：券商不替客戶動用 buffer 補繳，跌破即走處分。
+            post = min(max(0.0, need), max(0.0, buffer)) if broker.auto_cure else 0.0
             buffer -= post
             posted_cash += post
             collat_mv += post
@@ -330,7 +344,8 @@ def run_household_overlay(
         if not forced_disposal and L > 0 and m_ord % 6 == 0:
             term_counter += 6
             thr = CURE_TARGET_RATIO if term_counter >= 18 else MARGIN_CALL_RATIO
-            if maint_ratio < thr:
+            # allow_rollover=False：第一個 6 個月到期不展延，一律強制處分。
+            if not broker.allow_rollover or maint_ratio < thr:
                 term_forced_sale = True
                 forced_disposal = True
                 disposal_month = month_key
@@ -429,6 +444,8 @@ def run_overlay_matrix_cell(
     out: list[HouseholdResult] = []
     for oi in overlay_rolling_starts(cd, holding_years):
         od = cd[oi]
+        if not loan.dates or od < loan.dates[0]:
+            continue  # 借款標的尚未上市：不以未來價偽造起點
         ei = nearest_trading_day_idx(cd, f"{int(od[:4]) + holding_years}{od[4:]}")
         out.append(
             run_household_overlay(
@@ -485,6 +502,9 @@ def solve_min_buffer(
     ``buf_hi`` leaves disposals, report that no finite buffer exists.
     """
 
+    if tol <= 0.0:
+        raise ValueError("tol must be positive")
+
     def cell(buffer: float) -> list[HouseholdResult]:
         return run_overlay_matrix_cell(
             collat,
@@ -514,7 +534,9 @@ def solve_min_buffer(
             "buf_hi": buf_hi,
         }
     lo, hi = 0.0, buf_hi
-    while hi - lo > tol:
+    for _ in range(MAX_BISECT_ITER):
+        if hi - lo <= tol:
+            break
         mid = 0.5 * (lo + hi)
         if n_disp(mid) == 0:
             hi = mid

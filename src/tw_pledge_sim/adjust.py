@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 SPLIT_JUMP_THRESHOLD = 0.40  # 單日跳空超過 ±40% 視為分割候選
 SPLIT_RATIO_CANDIDATES = [2, 3, 4, 5, 6, 8, 10]
 SPLIT_RATIO_TOLERANCE = 0.05  # 與整數倍的容忍誤差
+
+
+def _missing_weekdays(prev_d: str, cur_d: str) -> int:
+    """Weekdays strictly between two dates: a Fri -> Mon step has none (no halt)."""
+    start = date.fromisoformat(prev_d)
+    span = (date.fromisoformat(cur_d) - start).days
+    return sum(1 for k in range(1, span) if (start + timedelta(days=k)).weekday() < 5)
 
 
 def detect_splits(series: dict[str, float]) -> list[dict]:
@@ -38,7 +45,7 @@ def detect_splits(series: dict[str, float]) -> list[dict]:
             if abs(raw_ratio - (1.0 / cand)) / (1.0 / cand) <= SPLIT_RATIO_TOLERANCE:
                 matched_ratio = 1.0 / cand
                 break
-        is_split = matched_ratio is not None and gap_days >= 2
+        is_split = matched_ratio is not None and _missing_weekdays(prev_d, cur_d) > 0
         events.append(
             {
                 "date": cur_d,

@@ -35,12 +35,12 @@
    "mode": "all",
    "n": 336,
    "n_liquidated": 22,
-   "n_term_sale": 50,
+   "n_term_sale": 17,
    "n_calls": 32,
-   "sum_final_equity": 401097430.2352624,
-   "sum_unlevered": 394501489.103268,
-   "sum_interest": 5885820.547945174,
-   "max_dd": 0.4847262756828822,
+   "sum_final_equity": 405432000.1181725,
+   "sum_unlevered": 396417058.4314996,
+   "sum_interest": 5887067.12328764,
+   "max_dd": 0.37190029627530663,
    "first": {
     "stock_no": "S",
     "onset_date": "2008-01-02",
@@ -52,7 +52,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1088704.6478903317,
     "final_equity_unlevered": 1088704.6478903317,
-    "max_drawdown_equity": 0.17606633382880366,
+    "max_drawdown_equity": 0.17206189855345305,
     "total_interest_paid": 0.0
    },
    "mid": {
@@ -80,7 +80,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1536818.0200058375,
     "final_equity_unlevered": 1330125.5873749682,
-    "max_drawdown_equity": 0.13667172763971064,
+    "max_drawdown_equity": 0.14171593204115454,
     "total_interest_paid": 24701.369863013548
    }
   },
@@ -89,12 +89,12 @@
    "mode": "partial",
    "n": 336,
    "n_liquidated": 22,
-   "n_term_sale": 50,
+   "n_term_sale": 17,
    "n_calls": 32,
-   "sum_final_equity": 408752270.27623916,
-   "sum_unlevered": 394501489.103268,
-   "sum_interest": 5885820.547945174,
-   "max_dd": 0.3649770129071537,
+   "sum_final_equity": 408751023.7008967,
+   "sum_unlevered": 396417058.4314996,
+   "sum_interest": 5887067.12328764,
+   "max_dd": 0.37190029627530663,
    "first": {
     "stock_no": "S",
     "onset_date": "2008-01-02",
@@ -106,7 +106,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1088704.6478903317,
     "final_equity_unlevered": 1088704.6478903317,
-    "max_drawdown_equity": 0.17606633382880366,
+    "max_drawdown_equity": 0.17206189855345305,
     "total_interest_paid": 0.0
    },
    "mid": {
@@ -134,7 +134,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1536818.0200058375,
     "final_equity_unlevered": 1330125.5873749682,
-    "max_drawdown_equity": 0.13667172763971064,
+    "max_drawdown_equity": 0.14171593204115454,
     "total_interest_paid": 24701.369863013548
    }
   },
@@ -143,12 +143,12 @@
    "mode": "all",
    "n": 336,
    "n_liquidated": 22,
-   "n_term_sale": 50,
+   "n_term_sale": 17,
    "n_calls": 32,
-   "sum_final_equity": 395211462.0160842,
-   "sum_unlevered": 394501489.103268,
-   "sum_interest": 11771641.095890349,
-   "max_dd": 0.4847262756828822,
+   "sum_final_equity": 399544785.3236519,
+   "sum_unlevered": 396417058.4314996,
+   "sum_interest": 11774134.24657528,
+   "max_dd": 0.378836713042813,
    "first": {
     "stock_no": "S",
     "onset_date": "2008-01-02",
@@ -160,7 +160,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1088704.6478903317,
     "final_equity_unlevered": 1088704.6478903317,
-    "max_drawdown_equity": 0.17606633382880366,
+    "max_drawdown_equity": 0.17206189855345305,
     "total_interest_paid": 0.0
    },
    "mid": {
@@ -188,7 +188,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1512116.6501428238,
     "final_equity_unlevered": 1330125.5873749682,
-    "max_drawdown_equity": 0.13667172763971064,
+    "max_drawdown_equity": 0.1468019804930276,
     "total_interest_paid": 49402.739726027095
    }
   },
@@ -197,12 +197,12 @@
    "mode": "partial",
    "n": 336,
    "n_liquidated": 22,
-   "n_term_sale": 50,
+   "n_term_sale": 17,
    "n_calls": 32,
-   "sum_final_equity": 402866302.05706096,
-   "sum_unlevered": 394501489.103268,
-   "sum_interest": 11771641.095890349,
-   "max_dd": 0.3649770129071537,
+   "sum_final_equity": 402863808.906376,
+   "sum_unlevered": 396417058.4314996,
+   "sum_interest": 11774134.24657528,
+   "max_dd": 0.378836713042813,
    "first": {
     "stock_no": "S",
     "onset_date": "2008-01-02",
@@ -214,7 +214,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1088704.6478903317,
     "final_equity_unlevered": 1088704.6478903317,
-    "max_drawdown_equity": 0.17606633382880366,
+    "max_drawdown_equity": 0.17206189855345305,
     "total_interest_paid": 0.0
    },
    "mid": {
@@ -242,7 +242,7 @@
     "term_expired_forced_sale": false,
     "final_equity": 1512116.6501428238,
     "final_equity_unlevered": 1330125.5873749682,
-    "max_drawdown_equity": 0.13667172763971064,
+    "max_drawdown_equity": 0.1468019804930276,
     "total_interest_paid": 49402.739726027095
    }
   }
@@ -351,9 +351,9 @@
      "dividend_income_tax_rate": 0.0,
      "annual_rate": 0.0385,
      "initial_buffer": 0.0,
-     "final_net_wealth": 1337762.0717732748,
-     "invest_position_final": 1029053.4537948654,
-     "max_drawdown_invest_equity": 0.2668810062865694,
+     "final_net_wealth": 1729357.964545411,
+     "invest_position_final": 1421022.653607423,
+     "max_drawdown_invest_equity": 0.08702206989575405,
      "n_margin_calls": 0,
      "forced_disposal": true,
      "disposal_month": "2010-12",
@@ -363,7 +363,7 @@
      "monthly_buffer_delta_max": 55858.25671695973,
      "buffer_path_min": 55068.419610733785,
      "buffer_path_median": 197875.6838274353,
-     "buffer_path_max": 308708.61797840946,
+     "buffer_path_max": 308335.3109379881,
      "salary_covers_interest_all_months": true,
      "worst_interest_to_salary_surplus": 0.22558840499829588,
      "dividends_diverted_to_interest_total": 0.0,
@@ -400,7 +400,7 @@
      "collateral_units_sold_value_total": 0.0
     }
    ],
-   "sum_final_wealth": 55323981.647498034,
+   "sum_final_wealth": 61318261.70939545,
    "stats": {
     "n_starts": 36,
     "n_forced_disposal": 18,
@@ -455,9 +455,9 @@
      "dividend_income_tax_rate": 0.0,
      "annual_rate": 0.0385,
      "initial_buffer": 600000.0,
-     "final_net_wealth": 1937762.0717732739,
-     "invest_position_final": 1029053.4537948654,
-     "max_drawdown_invest_equity": 0.2668810062865694,
+     "final_net_wealth": 2329357.96454541,
+     "invest_position_final": 1421022.653607423,
+     "max_drawdown_invest_equity": 0.08702206989575405,
      "n_margin_calls": 0,
      "forced_disposal": true,
      "disposal_month": "2010-12",
@@ -467,7 +467,7 @@
      "monthly_buffer_delta_max": 55858.256716959644,
      "buffer_path_min": 655068.4196107337,
      "buffer_path_median": 797875.6838274349,
-     "buffer_path_max": 908708.6179784086,
+     "buffer_path_max": 908335.3109379872,
      "salary_covers_interest_all_months": true,
      "worst_interest_to_salary_surplus": 0.22558840499829588,
      "dividends_diverted_to_interest_total": 0.0,
@@ -504,7 +504,7 @@
      "collateral_units_sold_value_total": 0.0
     }
    ],
-   "sum_final_wealth": 80171353.60247187,
+   "sum_final_wealth": 84960847.31018741,
    "stats": {
     "n_starts": 36,
     "n_forced_disposal": 12,
@@ -559,7 +559,7 @@
      "dividend_income_tax_rate": 0.0,
      "annual_rate": 0.0385,
      "initial_buffer": 0.0,
-     "final_net_wealth": 1631205.8581326099,
+     "final_net_wealth": 1596271.3399757936,
      "invest_position_final": 1299152.9879019556,
      "max_drawdown_invest_equity": 0.14419712359955703,
      "n_margin_calls": 0,
@@ -567,15 +567,15 @@
      "disposal_month": null,
      "term_forced_sale": false,
      "monthly_buffer_delta_min": 9165.414131358833,
-     "monthly_buffer_delta_median": 9197.057966975262,
-     "monthly_buffer_delta_max": 44099.93228817504,
+     "monthly_buffer_delta_median": 9165.414131358848,
+     "monthly_buffer_delta_max": 43330.32523009021,
      "buffer_path_min": 42540.48812386427,
      "buffer_path_median": 186911.8756482168,
-     "buffer_path_max": 332052.8702306542,
+     "buffer_path_max": 297118.352073838,
      "salary_covers_interest_all_months": true,
      "worst_interest_to_salary_surplus": 0.09668074499926967,
      "dividends_diverted_to_interest_total": 0.0,
-     "dividend_tax_drag_total": 1512.0741106498317,
+     "dividend_tax_drag_total": 991.3153243564884,
      "collateral_units_sold_value_total": 0.0
     },
     {
@@ -608,7 +608,7 @@
      "collateral_units_sold_value_total": 0.0
     }
    ],
-   "sum_final_wealth": 60746948.52967316,
+   "sum_final_wealth": 60641784.16201517,
    "stats": {
     "n_starts": 36,
     "n_forced_disposal": 0,

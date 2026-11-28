@@ -53,6 +53,9 @@ def rolling_table(inputs: StockInputs, broker: BrokerProfile) -> list[str]:
     ]
     for pr in PLEDGE_RATES:
         sel = [r for r in rows if r["pledge_rate"] == pr]
+        if not sel:
+            lines.append(f"{pr:>7.0%} {0:>6}  (no window fits the sample)")
+            continue
         forced = sum(r["liquidated"] or r["term_expired_forced_sale"] for r in sel)
         mult = [
             r["final_equity"] / r["final_equity_unlevered"]

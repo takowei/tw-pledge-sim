@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional
@@ -137,6 +138,7 @@ class PledgeSimulator:
         # 現有 1290 測試不受影響）。維持率/追繳/除息前 6 日凹陷（第 16/20/21 條）只看抵押品，
         # 不看 Y —— 規格書那三條不動。
         self.loan_prices = loan_prices  # None ⇒ 同抵押品
+        self._loan_dates = sorted(loan_prices) if loan_prices is not None else []
         self.loan_ex_dividend_dates = (
             set(loan_ex_dividend_dates) if loan_ex_dividend_dates is not None else None
         )
@@ -170,10 +172,19 @@ class PledgeSimulator:
                         )
 
     def _loan_price(self, d: str) -> float:
-        """借款買入部位（Y）在某營業日的收盤價；未設 Y 序列時退回抵押品收盤價。"""
+        """借款買入部位（Y）在某營業日的收盤價；未設 Y 序列時退回抵押品收盤價。
+
+        Y 當日停牌（無報價）時沿用前一個有報價日的收盤價；早於 Y 的第一筆報價則
+        拋 ValueError（不得偷看未來價）。
+        """
         if self.loan_prices is None:
             return self.prices[d]
-        return self.loan_prices[d]
+        if d in self.loan_prices:
+            return self.loan_prices[d]
+        j = bisect.bisect_right(self._loan_dates, d) - 1
+        if j < 0:
+            raise ValueError(f"loan price series has no quote on or before {d}")
+        return self.loan_prices[self._loan_dates[j]]
 
     def _loan_div_per_share(self, d: str) -> float:
         """借款買入部位（Y）在某營業日的每股權息值；未設 Y 序列時退回抵押品的除息設定。"""
@@ -188,17 +199,21 @@ class PledgeSimulator:
     def _haircut_per_share(self, d_idx: int) -> float:
         """第 21 條：除權息交易日前 6 個營業日起，「每股」收盤價扣除權息值。
 
+        窗口含除息日當天（既有口徑，規則詮釋，test_rule4 釘住）；窗內有多筆除息
+        時全部加總，不只取第一筆。
+
         `self.ex_dividend_value` 存的是 TWT49U 的「權值+息值」欄，單位是元／股，
         不是總額——呼叫端必須先乘上股數才能從總市值扣除，不能直接當總額減。
         """
+        total = 0.0
         for lookahead in range(0, EX_DIVIDEND_LOOKBACK_DAYS + 1):
             fi = d_idx + lookahead
             if fi >= len(self.dates):
                 break
             fd = self.dates[fi]
             if fd in self.ex_dividend_dates:
-                return self.ex_dividend_value.get(fd, 0.0)
-        return 0.0
+                total += self.ex_dividend_value.get(fd, 0.0)
+        return total
 
     def run(
         self,
@@ -231,6 +246,8 @@ class PledgeSimulator:
         d0 = self.dates[onset_idx]
         p0 = self.prices[d0]
         p0_loan = self._loan_price(d0)  # 借款標的 Y 的 t0 價（Y==抵押品時等於 p0）
+        if p0 <= 0.0 or p0_loan <= 0.0:
+            raise ValueError("onset close prices must be positive")
 
         # own_shares＝質押擔保品（維持率計算基礎，數量固定於 t0）；
         # loan_shares＝借來的錢在 t0 買入的加碼部位（不併入擔保品，不影響維持率
@@ -283,11 +300,8 @@ class PledgeSimulator:
             for i in range(onset_idx, end_idx + 1):
                 d_i = self.dates[i]
                 price_i = self.prices[d_i]
-                while pending_injections and pending_injections[0][0] <= i:
-                    _amt = pending_injections.pop(0)[1]
-                    if price_i > 0:
-                        running_shares += _amt / price_i
-                if d_i in self.ex_dividend_dates:
+                # 除息日當天才買進的股（onset 日、當日注資）不享有該筆配息：先派息、後注資。
+                if d_i in self.ex_dividend_dates and i > onset_idx:
                     dps = self.ex_dividend_value.get(d_i, 0.0)
                     if self.reinvest_dividends:
                         net = net_dividend_cash(
@@ -301,8 +315,17 @@ class PledgeSimulator:
                         dividend_cash_unlevered += net_dividend_cash(
                             gross, self.dividend_income_tax_rate
                         )
-                # 無槓桿也要算真實 peak-to-trough 回撤，不能省略成 0（否則對照組看起來永遠零風險）
-                eq_i = running_shares * price_i
+                while pending_injections and pending_injections[0][0] <= i:
+                    _amt = pending_injections.pop(0)[1]
+                    if price_i > 0:
+                        running_shares += _amt / price_i
+                # 無槓桿也要算真實 peak-to-trough 回撤，不能省略成 0（否則對照組看起來永遠零風險）；
+                # 權益含已收配息（現金或再投入股），與期末權益同口徑。
+                eq_i = (
+                    running_shares * price_i
+                    + dividend_cash_unlevered
+                    + reinv_shares * price_i
+                )
                 if max_eq is None or eq_i > max_eq:
                     max_eq = eq_i
                 if max_eq and max_eq > 0:
@@ -387,7 +410,48 @@ class PledgeSimulator:
 
         # 動態展延到期日（以「交易日數」近似 6 個月 ≈ 126 個交易日）
         APPROX_TRADING_DAYS_PER_TERM = 126
-        term_deadline_idx = min(term_start_idx + APPROX_TRADING_DAYS_PER_TERM, end_idx)
+        # 不以 end_idx 截斷：期限未滿就沒有到期事件，否則短路徑會被誤判成到期強制賣出。
+        term_deadline_idx = term_start_idx + APPROX_TRADING_DAYS_PER_TERM
+
+        def _cover_from_collateral(residual: float, price: float) -> float:
+            """借款腿不足清償 ⇒ 賣擔保品補足（實務上由專款補繳 buffer 承接）。
+
+            最多賣到擔保品賣光；回傳仍未清償的本金（賣光仍不足時才非 0）。
+            """
+            nonlocal liquidated_shares_left
+            if residual <= 0.0 or price <= 0.0:
+                return residual
+            covered = min(residual, liquidated_shares_left * price)
+            liquidated_shares_left -= covered / price
+            result.collateral_sold_to_cover_exit += covered
+            return residual - covered
+
+        def _expire(i: int) -> None:
+            """到期（展延不過／不展延）：次一交易日全數賣出，權益結算為現金後凍結。
+
+            借款利息計到賣出日；後續日子迴圈只繼續累加「從未槓桿」基準線，
+            基準線在 end_idx 結算，與 liquidated 口徑一致。
+            """
+            ni = min(i + 1, end_idx)
+            nd = self.dates[ni]
+            nprice = self.prices[nd]
+            extra_days = (
+                date.fromisoformat(nd) - date.fromisoformat(self.dates[i])
+            ).days
+            interest = total_interest + L * self.annual_rate / 365.0 * extra_days
+            result.term_expired_forced_sale = True
+            result.final_equity = (
+                liquidated_shares_left * nprice
+                - L
+                + loan_shares * self._loan_price(nd)
+                + loan_sale_cash
+                - interest
+                + _div_equity(nprice, nd)
+            )
+            result.max_drawdown_equity = max_drawdown
+            result.total_interest_paid = interest
+            result.n_margin_calls = len(result.margin_call_events)
+            result.proactive_topup_peak = proactive_topup_peak
 
         for i in range(onset_idx, end_idx + 1):
             d = self.dates[i]
@@ -403,16 +467,6 @@ class PledgeSimulator:
                 total_interest += L * daily_rate * days_elapsed
             prev_idx = i
 
-            # 本金分段成長（findings §13）：注資買同標的股，計入擔保品
-            # own_shares/liquidated_shares_left（維持率分子跟著漲），不動 L
-            # （借款金額固定於 t0，質押率隨本金成長自然下滑，既定口徑）。
-            while pending_injections and pending_injections[0][0] <= i:
-                _amt = pending_injections.pop(0)[1]
-                if price > 0:
-                    _sh = _amt / price
-                    own_shares += _sh
-                    liquidated_shares_left += _sh
-
             # 配息現金流入袋（2026-09-08 bug 修正）：除息日當天用「持有股數 × 每股
             # 息值」累加現金，擔保品部位（liquidated_shares_left）與借款加碼部位
             # （loan_shares）分開累加，因為前者可能因處分而減少、後者依模型設計恆定
@@ -425,8 +479,10 @@ class PledgeSimulator:
             # 標的收盤價買回更多股（含「已再投入股」也一起計息＝真正的複利），
             # 取代純累積現金。買回股不進維持率分子/分母（比照 loan 腳），只在權益
             # mark-to-market。flag 關閉時走原本的 dividend_cash 累加，逐位元不變。
+            # 除息日當天才買進的股（onset 日、當日注資）不享有該筆配息，故 i > onset_idx
+            # 才派息，且當日注資排在派息之後。
             tax_rate = self.dividend_income_tax_rate
-            if d in self.ex_dividend_dates:
+            if d in self.ex_dividend_dates and i > onset_idx:
                 div_per_share = self.ex_dividend_value.get(d, 0.0)
                 if self.reinvest_dividends:
                     own_net = net_dividend_cash(
@@ -462,7 +518,7 @@ class PledgeSimulator:
                         dividend_cash += net_dividend_cash(
                             loan_shares * div_per_share, tax_rate
                         )
-            if self.loan_prices is not None:
+            if self.loan_prices is not None and i > onset_idx:
                 # 借款標的 Y ≠ 抵押品：Y 用自己的除息序列入息
                 loan_div_ps = self._loan_div_per_share(d)
                 if loan_div_ps:
@@ -479,8 +535,20 @@ class PledgeSimulator:
                             loan_shares * loan_div_ps, tax_rate
                         )
 
+            # 本金分段成長（findings §13）：注資買同標的股，計入擔保品
+            # own_shares/liquidated_shares_left（維持率分子跟著漲），不動 L
+            # （借款金額固定於 t0，質押率隨本金成長自然下滑，既定口徑）。
+            while pending_injections and pending_injections[0][0] <= i:
+                _amt = pending_injections.pop(0)[1]
+                if price > 0:
+                    _sh = _amt / price
+                    own_shares += _sh
+                    liquidated_shares_left += _sh
+
             if result.term_expired_forced_sale:
-                break
+                # 到期強制賣出已結算（final_equity 凍結在賣出日）；其餘日子只為了讓
+                # 「從未槓桿」基準線繼續累加配息、跑到 end_idx，與 liquidated 口徑一致。
+                continue
 
             if result.liquidated:
                 # 已處分：debt 已依處分結果結清（或留有 L_after 餘額），
@@ -490,8 +558,9 @@ class PledgeSimulator:
                     - L
                     + loan_shares * self._loan_price(d)
                     + loan_sale_cash
-                    + posted_cash
                     + _div_equity(price, d)
+                    - total_interest
+                    - result.default_penalty_paid
                 )
                 if max_equity is None or equity_now > max_equity:
                     max_equity = equity_now
@@ -516,11 +585,7 @@ class PledgeSimulator:
                 applied = min(leg_val, L)
                 loan_sale_cash += leg_val - applied
                 residual = L - applied
-                if residual > 0.0 and price > 0.0:
-                    # 借款腿賣光仍不足清償 ⇒ 賣擔保品補足（實務上由專款補繳 buffer 承接）
-                    liquidated_shares_left -= residual / price
-                    result.collateral_sold_to_cover_exit = residual
-                L = 0.0
+                L = _cover_from_collateral(residual, price)
                 loan_shares = 0.0
                 loan_reinvest_shares = 0.0
                 result.hard_unwound = True
@@ -557,6 +622,7 @@ class PledgeSimulator:
                     loan_sale_cash += proceeds - applied
                     L = max(0.0, L - applied)
                     if loan_shares <= 1e-12 and loan_reinvest_shares <= 1e-12:
+                        L = _cover_from_collateral(L, price)
                         result.hard_unwound = True
                         result.exit_date = d
                         result.loan_principal_at_exit = wd_L_0
@@ -587,8 +653,9 @@ class PledgeSimulator:
                 - L
                 + loan_shares * self._loan_price(d)
                 + loan_sale_cash
-                + posted_cash
                 + _div_equity(price, d)
+                - total_interest
+                - result.default_penalty_paid
             )
             if max_equity is None or equity_now > max_equity:
                 max_equity = equity_now
@@ -612,62 +679,12 @@ class PledgeSimulator:
                         rollovers_used = 0
                     if can_continue:
                         term_start_idx = i
-                        term_deadline_idx = min(
-                            i + APPROX_TRADING_DAYS_PER_TERM, end_idx
-                        )
+                        term_deadline_idx = i + APPROX_TRADING_DAYS_PER_TERM
                     else:
                         # 維持率不足以展延／借新還舊 -> 次一交易日強制賣出
-                        ni = min(i + 1, end_idx)
-                        nd = self.dates[ni]
-                        nprice = self.prices[nd]
-                        proceeds = liquidated_shares_left * nprice
-                        # 扣除累積利息 total_interest：這是已發生但尚未在其他地方
-                        # 從權益中減去的現金流出（2026-09-08 bug 修正，見 findings）。
-                        remaining_cash = (
-                            proceeds
-                            - L
-                            + loan_shares * self._loan_price(nd)
-                            + loan_sale_cash
-                            + posted_cash
-                            - total_interest
-                            + _div_equity(nprice, nd)
-                        )
-                        result.term_expired_forced_sale = True
-                        result.final_equity = remaining_cash
-                        result.final_equity_unlevered = (
-                            own_shares * nprice + _unlev_div(nprice)
-                        )
-                        result.max_drawdown_equity = max_drawdown
-                        result.total_interest_paid = total_interest
-                        result.n_margin_calls = len(result.margin_call_events)
-                        result.proactive_topup_peak = proactive_topup_peak
-                        return result
-            else:
-                if i >= term_deadline_idx:
-                    ni = min(i + 1, end_idx)
-                    nd = self.dates[ni]
-                    nprice = self.prices[nd]
-                    proceeds = liquidated_shares_left * nprice
-                    # 扣除累積利息 total_interest（同上，2026-09-08 bug 修正）。
-                    remaining_cash = (
-                        proceeds
-                        - L
-                        + loan_shares * self._loan_price(nd)
-                        + loan_sale_cash
-                        + posted_cash
-                        - total_interest
-                        + _div_equity(nprice, nd)
-                    )
-                    result.term_expired_forced_sale = True
-                    result.final_equity = remaining_cash
-                    result.final_equity_unlevered = own_shares * nprice + _unlev_div(
-                        nprice
-                    )
-                    result.max_drawdown_equity = max_drawdown
-                    result.total_interest_paid = total_interest
-                    result.n_margin_calls = len(result.margin_call_events)
-                    result.proactive_topup_peak = proactive_topup_peak
-                    return result
+                        _expire(i)
+            elif i >= term_deadline_idx and L > 0.0:
+                _expire(i)
 
             # --- 追繳/處分狀態機（第 20、25 條）---
             if pending_liquidation_idx is not None and i >= pending_liquidation_idx:
@@ -695,9 +712,10 @@ class PledgeSimulator:
                         * overdue_days
                         / 365.0
                     )
-                    L = max(
-                        0.0, L - proceeds
-                    )  # 已處分清償後的剩餘本金（partial 模式常為 0）
+                    # 已處分清償後的剩餘本金（partial 模式常為 0）；賣得價金超過 L 的
+                    # 部分（all 模式）返還借款人，計入現金。
+                    loan_sale_cash += max(0.0, proceeds - L)
+                    L = max(0.0, L - proceeds)
                     # 借款買入標的 Y 部位的處分（Scope 2，2026-09-09）：
                     #   all     -> Y 全數賣出，Y 收入先抵剩餘 L、餘額進現金
                     #   partial -> 只有抵押品賣光仍清不掉 L 時才動用 Y，且賣到 L 歸零為止
@@ -758,6 +776,11 @@ class PledgeSimulator:
 
         end_d = self.dates[min(end_idx, len(self.dates) - 1)]
         end_price = self.prices[end_d]
+        if result.term_expired_forced_sale:
+            result.final_equity_unlevered = own_shares * end_price + _unlev_div(
+                end_price
+            )
+            return result
         final_mv = liquidated_shares_left * end_price
         # 扣除累積利息 total_interest：2026-09-08 bug 修正——原本三處 final_equity
         # 賦值都漏了這一項，導致整條槓桿路徑「用免費的錢」跑出來（見 findings）。
@@ -770,7 +793,6 @@ class PledgeSimulator:
             - total_interest
             + loan_shares * self._loan_price(end_d)
             + loan_sale_cash
-            + posted_cash
             + _div_equity(end_price, end_d)
         )
         result.final_equity_unlevered = own_shares * end_price + _unlev_div(end_price)
