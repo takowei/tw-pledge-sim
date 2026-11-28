@@ -7,12 +7,15 @@ instead of committing exchange data.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -23,6 +26,19 @@ from .adjust import build_split_adjusted_series
 START_YEAR, START_MONTH = 2003, 6
 
 USER_AGENT = "Mozilla/5.0 (research; tw-pledge-sim)"
+ALLOWED_SCHEMES = ("http", "https")
+_STOCK_NO = re.compile(r"[0-9A-Za-z]+")
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _check_stock_no(stock_no: str) -> str:
+    """Tickers go into URLs and file names: letters and digits only."""
+    if not _STOCK_NO.fullmatch(stock_no):
+        raise ValueError(f"invalid stock_no: {stock_no!r}")
+    return stock_no
 
 
 def data_dir() -> Path:
@@ -64,13 +80,20 @@ def roc_to_iso(roc_label: str) -> str:
 
 
 def http_get_json(url: str, retries: int = 8, timeout: int = 20) -> dict:
+    if urllib.parse.urlparse(url).scheme not in ALLOWED_SCHEMES:
+        raise ValueError(f"only http(s) URLs are allowed: {url!r}")
     last_err: Optional[Exception] = None
     for attempt in range(retries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            OSError,
+            ValueError,
+        ) as e:
             last_err = e
             time.sleep(min(6.0 * (attempt + 1), 60.0))
     raise RuntimeError(
@@ -89,7 +112,7 @@ def _month_range(start_y: int, start_m: int, end_y: int, end_m: int):
 
 
 def _price_cache_path(stock_no: str) -> Path:
-    return data_dir() / f"prices_raw_{stock_no}.json"
+    return data_dir() / f"prices_raw_{_check_stock_no(stock_no)}.json"
 
 
 def fetch_prices_raw(
@@ -98,22 +121,31 @@ def fetch_prices_raw(
     """逐月抓 STOCK_DAY_AVG，落地存檔，可斷點續抓（跳過已快取月份）。"""
     cache_path = _price_cache_path(stock_no)
     if cache_path.exists():
-        cache = json.loads(cache_path.read_text())
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
     else:
         cache = {"stock_no": stock_no, "series": {}, "no_data_months": []}
 
-    cached_months = {diso[:7] for diso in cache["series"]}
+    # 抓取當下還沒收完的月份（當月與之後）記在 partial_months：每次都重抓，
+    # 月份結束後再補抓一次定稿；空回應也不寫進 no_data_months，避免永久鎖死。
+    partial = set(cache.get("partial_months", []))
+    current_ym = _today().strftime("%Y-%m")
+    settled = (
+        {diso[:7] for diso in cache["series"]} | set(cache["no_data_months"])
+    ) - (partial)
     for y, m in _month_range(START_YEAR, START_MONTH, end_y, end_m):
         ym = f"{y:04d}-{m:02d}"
-        if ym in cached_months or ym in cache["no_data_months"]:
+        incomplete = ym >= current_ym
+        if ym in settled and not incomplete:
             continue
-        url = (
-            "https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY_AVG"
-            f"?date={y:04d}{m:02d}01&stockNo={stock_no}&response=json"
+        query = urllib.parse.urlencode(
+            {"date": f"{y:04d}{m:02d}01", "stockNo": stock_no, "response": "json"}
         )
-        d = http_get_json(url)
+        d = http_get_json(
+            f"https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY_AVG?{query}"
+        )
         if d.get("stat") != "OK":
-            cache["no_data_months"].append(ym)
+            if not incomplete:
+                cache["no_data_months"].append(ym)
         else:
             got_any = False
             for row in d.get("data", []):
@@ -128,9 +160,16 @@ def fetch_prices_raw(
                 diso = roc_to_iso(label)
                 cache["series"][diso] = close
                 got_any = True
-            if not got_any:
+            if not got_any and not incomplete:
                 cache["no_data_months"].append(ym)
-        cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1))
+        if incomplete:
+            partial.add(ym)
+        else:
+            partial.discard(ym)
+        cache["partial_months"] = sorted(partial)
+        cache_path.write_text(
+            json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
         time.sleep(sleep_s)
     return cache
 
@@ -142,14 +181,19 @@ def _dividend_cache_path(year: int) -> Path:
 def fetch_dividends_year(year: int, sleep_s: float = 0.3) -> dict:
     """抓某一年 TWT49U（除權息計算結果表），落地存檔（含全市場當年資料，之後再過濾標的）。"""
     cache_path = _dividend_cache_path(year)
+    today_year = _today().year
     if cache_path.exists():
-        return json.loads(cache_path.read_text())
-    url = (
-        "https://www.twse.com.tw/rwd/zh/exRight/TWT49U"
-        f"?startDate={year}0101&endDate={year}1231&response=json"
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        # 當年（或當年中途抓的年度檔）還會新增除息公告：只信「該年結束後」抓的版本。
+        # 舊版快取沒有 fetched_year 欄位，視為定稿。
+        if year < today_year and cached.get("fetched_year", today_year) > year:
+            return cached
+    query = urllib.parse.urlencode(
+        {"startDate": f"{year}0101", "endDate": f"{year}1231", "response": "json"}
     )
-    d = http_get_json(url)
-    cache_path.write_text(json.dumps(d, ensure_ascii=False, indent=1))
+    d = http_get_json(f"https://www.twse.com.tw/rwd/zh/exRight/TWT49U?{query}")
+    d["fetched_year"] = today_year
+    cache_path.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     time.sleep(sleep_s)
     return d
 
@@ -163,7 +207,7 @@ def extract_dividend_events(
         cache_path = _dividend_cache_path(year)
         if not cache_path.exists():
             continue
-        d = json.loads(cache_path.read_text())
+        d = json.loads(cache_path.read_text(encoding="utf-8"))
         if d.get("stat") != "OK":
             continue
         for row in d.get("data", []):
@@ -183,7 +227,7 @@ def load_adjusted_price_series(stock_no: str) -> tuple[dict[str, float], list[di
     cache_path = _price_cache_path(stock_no)
     if not cache_path.exists():
         raise FileNotFoundError(f"no cached price data for {stock_no}: {cache_path}")
-    cache = json.loads(cache_path.read_text())
+    cache = json.loads(cache_path.read_text(encoding="utf-8"))
     return build_split_adjusted_series(cache["series"])
 
 
@@ -199,15 +243,25 @@ def stock_inputs_from_series(
     return StockInputs(dates, adjusted, ex_dates, ex_values, split_events)
 
 
-@lru_cache(maxsize=None)
 def load_stock_inputs(stock_no: str, last_year: int) -> StockInputs:
-    """Load cached TWSE data for ``stock_no`` through ``last_year``."""
+    """Load cached TWSE data for ``stock_no`` through ``last_year``.
+
+    Memoized per data directory, so switching ``TW_PLEDGE_SIM_DATA`` is honoured.
+    """
+    return _load_stock_inputs(_check_stock_no(stock_no), last_year, str(data_dir()))
+
+
+@lru_cache(maxsize=None)
+def _load_stock_inputs(stock_no: str, last_year: int, _data_dir: str) -> StockInputs:
     adjusted, split_events = load_adjusted_price_series(stock_no)
     if not adjusted:
         return StockInputs([], adjusted, set(), {}, split_events)
     first_year = int(min(adjusted)[:4])
     ex_events = extract_dividend_events(stock_no, first_year, last_year)
     return stock_inputs_from_series(adjusted, split_events, ex_events)
+
+
+load_stock_inputs.cache_clear = _load_stock_inputs.cache_clear  # type: ignore[attr-defined]
 
 
 def fetch_all(stocks: list[str], end_y: int, end_m: int, first_div_year: int) -> None:
